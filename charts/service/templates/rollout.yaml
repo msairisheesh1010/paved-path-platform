@@ -1,0 +1,86 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "service.name" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "service.selector" . | nindent 6 }}
+  strategy:
+    canary:
+      stableService: {{ include "service.name" . }}
+      canaryService: {{ include "service.name" . }}-canary
+      # Error-rate analysis runs for the whole rollout; a failure aborts it and
+      # traffic returns to the stable version without anyone being paged first.
+      analysis:
+        templates:
+          - templateName: {{ include "service.name" . }}-error-rate
+        startingStep: 1
+      steps:
+        {{- range .Values.rollout.canarySteps }}
+        - setWeight: {{ . }}
+        {{- if lt (int .) 100 }}
+        - pause: {duration: {{ $.Values.rollout.pauseSeconds }}s}
+        {{- end }}
+        {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "service.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "service.name" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            - name: SERVICE_NAME
+              value: {{ include "service.name" . }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- if .Values.mtls.enabled }}
+            - name: TLS_DIR
+              value: /etc/tls
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: {{ .Values.probes.path }}, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: {{ .Values.probes.path }}, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          {{- if .Values.mtls.enabled }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/tls
+              readOnly: true
+          {{- end }}
+      {{- if .Values.mtls.enabled }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ include "service.name" . }}-tls
+      {{- end }}
