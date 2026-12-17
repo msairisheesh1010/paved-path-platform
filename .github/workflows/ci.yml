@@ -1,0 +1,134 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: platform tools (lint, tests, evals, service checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "./tools[dev,server]"
+      - run: ruff check tools && ruff format --check tools
+      - run: pytest -q tools/tests
+      - name: Validate every service definition
+        run: pave check
+      - name: RCA evaluation gate
+        run: pave eval-rca --min-accuracy 0.85
+
+  manifests:
+    name: helm chart and GitOps manifests
+    runs-on: ubuntu-latest
+    env:
+      CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          sudo mv kubeconform /usr/local/bin/
+      - name: Lint the golden-path chart against every service
+        run: |
+          helm lint charts/service --strict
+          for f in services/*/values.yaml; do
+            helm lint charts/service --strict -f "$f"
+          done
+      - name: Render and validate Kubernetes schemas (including CRDs)
+        run: |
+          for f in services/*/values.yaml; do
+            name=$(basename "$(dirname "$f")")
+            helm template "$name" charts/service -n "$name" -f "$f" \
+              | kubeconform -strict -summary -schema-location default -schema-location "$CRD_SCHEMAS"
+          done
+          kubectl kustomize gitops/platform-config \
+            | kubeconform -strict -summary -schema-location default -schema-location "$CRD_SCHEMAS"
+          kubeconform -strict -summary -schema-location default -schema-location "$CRD_SCHEMAS" \
+            gitops/bootstrap gitops/platform gitops/apps
+
+  iac:
+    name: OpenTofu (fmt, validate)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [aws-dev, gcp-dev]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.8.5
+      - run: tofu fmt -check -recursive infra
+      - run: tofu init -backend=false -input=false
+        working-directory: infra/envs/${{ matrix.env }}
+      - run: tofu validate
+        working-directory: infra/envs/${{ matrix.env }}
+
+  kind-smoke:
+    name: deploy the golden path on a real cluster (kind)
+    runs-on: ubuntu-latest
+    needs: [python, manifests]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: paved-path
+      - name: Install Argo Rollouts and cert-manager
+        run: |
+          kubectl create namespace argo-rollouts
+          kubectl apply -n argo-rollouts -f https://github.com/argoproj/argo-rollouts/releases/download/v1.7.2/install.yaml
+          kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+          kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=180s
+          kubectl -n argo-rollouts rollout status deploy/argo-rollouts --timeout=180s
+          kubectl apply -f gitops/platform-config/ca-issuer.yaml
+          kubectl wait clusterissuer/internal-ca --for=condition=Ready --timeout=120s
+      - name: Build and load images
+        run: |
+          docker build -t demo-api:1.0.0 services/demo-api
+          docker build -t platform-tools:dev tools
+          kind load docker-image demo-api:1.0.0 --name paved-path
+          kind load docker-image platform-tools:dev --name paved-path
+      - name: Deploy demo-api with the golden-path chart
+        run: |
+          helm install demo-api charts/service -n demo-api --create-namespace \
+            -f services/demo-api/values.yaml --set serviceMonitor.enabled=false
+          kubectl -n demo-api wait certificate/demo-api --for=condition=Ready --timeout=120s
+          for i in $(seq 1 60); do
+            phase=$(kubectl -n demo-api get rollout demo-api -o jsonpath='{.status.phase}')
+            echo "rollout phase: $phase"; [ "$phase" = "Healthy" ] && break; sleep 5
+          done
+          [ "$phase" = "Healthy" ]
+      - name: Call the service and check its mTLS certificate is mounted
+        run: |
+          kubectl -n demo-api port-forward svc/demo-api 8080:80 &
+          sleep 3
+          curl -sf localhost:8080/ | tee /dev/stderr | grep -q demo-api
+          kubectl -n demo-api get secret demo-api-tls -o jsonpath='{.data.tls\.crt}' | base64 -d \
+            | openssl x509 -noout -subject -issuer -enddate
+      - name: Remediator decides on a real cluster (dry run)
+        run: |
+          kubectl apply --server-side -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/stripped-down-crds.yaml
+          kubectl create namespace monitoring
+          kubectl kustomize gitops/platform-config | kubectl apply -f -
+          kubectl -n platform-system rollout status deploy/remediator --timeout=180s
+          kubectl -n platform-system port-forward svc/remediator 8081:80 &
+          sleep 3
+          curl -sf localhost:8081/alerts -H 'content-type: application/json' -d '{"alerts":[{"status":"firing",
+            "labels":{"alertname":"HighErrorRate","namespace":"demo-api","service":"demo-api-canary"}}]}' \
+            | tee /dev/stderr | grep -q '"action":"abort_rollout"'
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get all -A
+          kubectl -n demo-api describe rollout demo-api || true
+          kubectl -n platform-system logs deploy/remediator || true
