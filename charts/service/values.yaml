@@ -1,0 +1,44 @@
+# Defaults for every service on the platform. A service's own
+# services/<name>/values.yaml overrides only what it needs.
+team: platform
+
+image:
+  repository: ghcr.io/example/demo-api
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+port: 8080
+replicas: 2
+
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {memory: 256Mi}
+
+env: {}
+
+probes:
+  path: /healthz
+
+rollout:
+  # Percent of replicas on the new version at each step. Each step pauses and
+  # is watched by the error-rate analysis; a failed analysis rolls back.
+  canarySteps: [20, 50, 100]
+  pauseSeconds: 60
+  maxErrorRate: 0.05
+  prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+
+mtls:
+  enabled: true
+  issuer: internal-ca
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPU: 70
+
+networkPolicy:
+  enabled: true
+
+serviceMonitor:
+  enabled: true

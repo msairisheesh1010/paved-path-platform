@@ -1,0 +1,3 @@
+{{ include "service.name" . }} is managed by Argo Rollouts.
+  Watch a rollout:  kubectl argo rollouts get rollout {{ include "service.name" . }} -n {{ .Release.Namespace }} --watch
+  Roll back:        kubectl argo rollouts abort {{ include "service.name" . }} -n {{ .Release.Namespace }}

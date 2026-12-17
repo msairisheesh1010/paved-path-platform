@@ -1,0 +1,17 @@
+{{- /* Argo Rollouts points the stable and canary Services at the right pods. */}}
+{{- range $suffix := list "" "-canary" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "service.name" $ }}{{ $suffix }}
+  labels:
+    {{- include "service.labels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "service.selector" $ | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}

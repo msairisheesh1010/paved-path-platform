@@ -1,0 +1,23 @@
+{{- if .Values.mtls.enabled }}
+# Workload certificate from the platform's internal CA (cert-manager). It is
+# renewed automatically before expiry and mounted at /etc/tls for mTLS.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "service.name" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "service.name" . }}-tls
+  duration: 720h
+  renewBefore: 240h
+  privateKey: {algorithm: ECDSA, size: 256}
+  usages: [server auth, client auth]
+  dnsNames:
+    - {{ include "service.name" . }}
+    - {{ include "service.name" . }}.{{ .Release.Namespace }}.svc
+    - {{ include "service.name" . }}.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.mtls.issuer }}
+{{- end }}

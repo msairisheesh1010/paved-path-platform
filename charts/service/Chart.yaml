@@ -1,0 +1,6 @@
+apiVersion: v2
+name: service
+description: Golden-path chart for a stateless HTTP service - canary rollouts with automatic rollback, mTLS, autoscaling, network policy and metrics by default.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
