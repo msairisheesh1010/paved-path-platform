@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: remediator
+  namespace: platform-system
+---
+# Least privilege: read workloads, pods, logs and events; patch only what the
+# runbook actions need (restart/scale Deployments, restart/abort Rollouts).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: remediator
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, patch]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    verbs: [patch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list, patch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts/status]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: remediator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: remediator
+subjects:
+  - kind: ServiceAccount
+    name: remediator
+    namespace: platform-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: remediator
+  namespace: platform-system
+  labels: {app.kubernetes.io/name: remediator}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: remediator}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: remediator}
+    spec:
+      serviceAccountName: remediator
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: remediator
+          image: platform-tools:dev   # built and loaded by scripts/local-up.sh
+          imagePullPolicy: IfNotPresent
+          args: [serve-remediator, --policy, /etc/remediator/policy.yaml]
+          env:
+            - {name: AUDIT_LOG, value: /var/log/remediator/audit.jsonl}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: policy, mountPath: /etc/remediator}
+            - {name: audit, mountPath: /var/log/remediator}
+      volumes:
+        - name: policy
+          configMap: {name: remediator-policy}
+        - name: audit
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: remediator
+  namespace: platform-system
+spec:
+  selector: {app.kubernetes.io/name: remediator}
+  ports: [{name: http, port: 80, targetPort: http}]

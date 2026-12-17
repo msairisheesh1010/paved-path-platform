@@ -1,0 +1,126 @@
+# Evaluation cases for the RCA classifier (`pave eval-rca`).
+# Each case is the evidence an on-call engineer would see, labelled with the
+# real root cause. Several cases are deliberately ambiguous or noisy so the
+# score reflects real triage difficulty rather than keyword matching alone.
+cases:
+  - id: oom-1
+    alert: KubePodCrashLooping
+    rollout_phase: Healthy
+    events: ["BackOff: Back-off restarting failed container", "Killing: Container api was OOMKilled"]
+    logs: "INFO loading product catalog into cache\nINFO cache size 1.9GB"
+    expected: out_of_memory
+  - id: oom-2
+    alert: ContainerMemoryNearLimit
+    rollout_phase: Healthy
+    events: []
+    logs: "fatal error: runtime: out of memory\ngoroutine 1 [running]:"
+    expected: out_of_memory
+  - id: image-1
+    alert: KubePodNotReady
+    rollout_phase: Progressing
+    events: ["Failed: Failed to pull image \"registry.internal/orders:2.4.1\": manifest unknown", "BackOff: ImagePullBackOff"]
+    logs: ""
+    expected: image_pull
+  - id: image-2
+    alert: KubeDeploymentReplicasMismatch
+    rollout_phase: ""
+    events: ["Failed: Error: ErrImagePull", "Failed: pull access denied for orders, repository does not exist"]
+    logs: ""
+    expected: image_pull
+  - id: tls-1
+    alert: HighErrorRate
+    rollout_phase: Healthy
+    events: []
+    logs: "ERROR call to payments failed: x509: certificate has expired or is not yet valid"
+    expected: tls_certificate
+  - id: tls-2
+    alert: UpstreamErrors
+    rollout_phase: Healthy
+    events: []
+    logs: "WARN mTLS handshake failure with inventory: remote error: tls: bad certificate"
+    expected: tls_certificate
+  - id: config-1
+    alert: KubePodNotReady
+    rollout_phase: Progressing
+    events: ["Failed: Error: secret \"orders-db-credentials\" not found", "Warning: CreateContainerConfigError"]
+    logs: ""
+    expected: config_error
+  - id: config-2
+    alert: KubePodCrashLooping
+    rollout_phase: Progressing
+    events: ["BackOff: Back-off restarting failed container"]
+    logs: "panic: missing required configuration: FEATURE_FLAGS_URL"
+    expected: config_error
+  - id: dep-1
+    alert: HighErrorRate
+    rollout_phase: Healthy
+    events: []
+    logs: "ERROR could not connect to server: Connection refused\n\tIs the server running on host \"orders-db\" and accepting TCP/IP connections on port 5432?"
+    expected: dependency_failure
+  - id: dep-2
+    alert: HighLatency
+    rollout_phase: Healthy
+    events: []
+    logs: "WARN upstream connect error or disconnect/reset before headers. reset reason: connection timeout"
+    expected: dependency_failure
+  - id: deploy-1
+    alert: HighErrorRate
+    rollout_phase: Progressing
+    events: ["RolloutUpdated: Rollout updated to revision 14", "AnalysisRunFailed: error-rate above threshold"]
+    logs: "ERROR NullPointerException in OrderService.applyDiscount"
+    expected: bad_deploy
+  - id: deploy-2
+    alert: Http5xxRateHigh
+    rollout_phase: Paused
+    events: ["RolloutStepCompleted: step 1/4 setWeight 20"]
+    logs: "ERROR KeyError: 'currency_code'"
+    expected: bad_deploy
+  - id: capacity-1
+    alert: HighLatency
+    rollout_phase: Healthy
+    events: ["Warning: CPUThrottlingHigh 62% throttling of CPU"]
+    logs: "INFO request served in 2400ms"
+    expected: capacity
+  - id: capacity-2
+    alert: KubePodNotReady
+    rollout_phase: Healthy
+    events: ["FailedScheduling: 0/6 nodes are available: 6 Insufficient cpu."]
+    logs: ""
+    expected: capacity
+  - id: capacity-3
+    alert: QueueBacklogGrowing
+    rollout_phase: Healthy
+    events: []
+    logs: "WARN worker pool saturated, queue is full (10000/10000), rejecting work"
+    expected: capacity
+  # Harder, noisier cases.
+  - id: noisy-oom-not-root
+    alert: HighErrorRate
+    rollout_phase: Progressing
+    events: ["RolloutUpdated: Rollout updated to revision 22"]
+    logs: "ERROR TypeError: cannot read properties of undefined (reading 'sku')\nINFO note: previous OOMKilled incident resolved last week"
+    expected: bad_deploy
+  - id: dep-behind-tls-word
+    alert: HighErrorRate
+    rollout_phase: Healthy
+    events: []
+    logs: "ERROR inventory-api: dial tcp 10.0.3.14:8443: connect: connection refused (tls disabled for health checks)"
+    expected: dependency_failure
+  - id: deploy-no-signature
+    alert: HighErrorRate
+    rollout_phase: Progressing
+    events: ["RolloutUpdated: Rollout updated to revision 9"]
+    logs: "WARN slow request /checkout 900ms"
+    expected: bad_deploy
+  - id: latency-from-db
+    alert: HighLatency
+    rollout_phase: Healthy
+    events: []
+    logs: "WARN query took 4.2s: SELECT * FROM orders WHERE ...\nWARN db connection pool exhausted, waiting"
+    expected: dependency_failure
+  - id: unknown-1
+    alert: TargetDown
+    rollout_phase: Healthy
+    events: []
+    logs: ""
+    expected: unknown
