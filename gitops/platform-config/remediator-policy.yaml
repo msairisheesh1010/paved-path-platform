@@ -1,0 +1,17 @@
+# Remediator policy. Start in dry run; flip dryRun to false per environment
+# once the audit log shows the decisions are the ones a human would make.
+dryRun: true
+allowedNamespaces: [demo-api]
+cooldownSeconds: 600
+maxActionsPerHour: 6
+runbooks:
+  HighErrorRate:
+    action: abort_rollout     # bad canary: send traffic back to the stable version
+  PodCrashLooping:
+    action: restart
+  HighCPUSaturation:
+    action: scale_up
+    step: 1
+    max_replicas: 8
+  TargetDown:
+    action: notify            # needs a human

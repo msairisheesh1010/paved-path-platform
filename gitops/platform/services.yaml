@@ -1,0 +1,18 @@
+# Points Argo CD at gitops/apps, which holds the ApplicationSet that turns
+# every services/<name>/values.yaml into a deployed service.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/msairisheesh1010/paved-path-platform.git
+    targetRevision: main
+    path: gitops/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}

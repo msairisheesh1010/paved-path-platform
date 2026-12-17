@@ -1,0 +1,39 @@
+# Self-service onboarding: one Application per services/<name>/values.yaml,
+# rendered with the golden-path chart into a namespace named after the service.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  goTemplate: true
+  generators:
+    - git:
+        repoURL: https://github.com/msairisheesh1010/paved-path-platform.git
+        revision: main
+        files:
+          - path: services/*/values.yaml
+  template:
+    metadata:
+      name: '{{ index .path.segments 1 }}'
+      labels:
+        platform.example.com/team: '{{ .team }}'
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/msairisheesh1010/paved-path-platform.git
+        targetRevision: main
+        path: charts/service
+        helm:
+          releaseName: '{{ index .path.segments 1 }}'
+          valueFiles:
+            - '../../services/{{ index .path.segments 1 }}/values.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ index .path.segments 1 }}'
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        syncOptions: [CreateNamespace=true]
+        retry:
+          limit: 5
+          backoff: {duration: 10s, factor: 2, maxDuration: 3m}

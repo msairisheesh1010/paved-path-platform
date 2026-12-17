@@ -1,0 +1,33 @@
+# Alerts the remediator knows how to handle (see remediator-policy.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform-slo
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: platform-slo
+      rules:
+        - alert: HighErrorRate
+          expr: |
+            sum by (namespace, service) (rate(http_requests_total{code=~"5.."}[5m]))
+              / sum by (namespace, service) (rate(http_requests_total[5m])) > 0.05
+          for: 2m
+          labels: {severity: page}
+          annotations:
+            summary: "{{ $labels.service }} in {{ $labels.namespace }} is failing >5% of requests"
+        - alert: PodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total[10m]) > 3
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.pod }} restarted {{ $value }} times in 10 minutes"
+        - alert: HighCPUSaturation
+          expr: |
+            sum by (namespace, deployment) (rate(container_cpu_cfs_throttled_periods_total[5m]))
+              / sum by (namespace, deployment) (rate(container_cpu_cfs_periods_total[5m])) > 0.5
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.deployment }} is CPU-throttled more than half the time"
